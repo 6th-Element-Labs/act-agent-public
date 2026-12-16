@@ -1,0 +1,25 @@
+[Unit]
+Description=ACT node_exporter on loopback
+After=network.target 
+[Service]
+User=act-otel
+Group=act-otel
+RemoveIPC=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+ExecStart=/opt/act-otel/node_exporter --web.listen-address=127.0.0.1:19100 --collector.systemd --collector.time --collector.timex --collector.conntrack --collector.filefd --collector.systemd.unit-include=.+[.]service --collector.disable-defaults
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=192M
+CPUQuota=20%
+[Install]
+WantedBy=multi-user.target

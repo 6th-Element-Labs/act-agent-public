@@ -1,0 +1,22 @@
+[Unit]
+Description=ACT cadvisor on loopback
+After=network.target docker.service
+[Service]
+User=root
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ExecStart=/opt/act-otel/cadvisor --listen_ip=127.0.0.1 --port=19180 --docker_only=true --store_container_labels=false --disable_root_cgroup_stats=true --housekeeping_interval=15s --enable_load_reader=false --enable_metrics=cpu,memory,network
+Restart=on-failure
+RestartSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=192M
+CPUQuota=20%
+[Install]
+WantedBy=multi-user.target

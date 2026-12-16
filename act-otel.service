@@ -1,0 +1,15 @@
+[Unit]
+Description=ACT standard OpenTelemetry agent
+After=network-online.target
+[Service]
+User=act-otel
+SupplementaryGroups=systemd-journal docker
+EnvironmentFile=/etc/act-otel/env
+ExecStart=/opt/act-otel/otelcol-contrib --config=/etc/act-otel/config.yaml
+Restart=on-failure
+RestartSec=10
+AmbientCapabilities=CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
+MemoryMax=256M
+CPUQuota=50%
+[Install]
+WantedBy=multi-user.target

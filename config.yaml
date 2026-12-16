@@ -1,0 +1,266 @@
+extensions:
+  basicauth/act:
+    client_auth:
+      username: ${env:ACT_CUSTOMER}
+      password: ${env:ACT_KEY}
+  file_storage:
+    directory: /var/lib/act-otel
+  docker_observer: {}
+  host_observer: {}
+receivers:
+  journald:
+    storage: file_storage
+    all: true
+    priority: debug
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0s
+  filelog:
+    include:
+    - /var/log/*.log
+    - /var/log/*.ndjson
+    - /var/log/*.jsonl
+    - /var/log/*/*.log
+    - /var/log/*/*.ndjson
+    - /var/log/*/*.jsonl
+    - /var/log/amazon/*/*.log
+    - /var/lib/docker/containers/*/*-json.log
+    include_file_path: true
+    include_file_record_offset: true
+    storage: file_storage
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0s
+  hostmetrics:
+    collection_interval: 30s
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.logical.count:
+            enabled: true
+      memory: null
+      disk:
+        exclude:
+          match_type: regexp
+          devices:
+          - ^(loop|ram).*$
+      filesystem:
+        exclude_mount_points:
+          match_type: strict
+          mount_points:
+          - /var/lib/postgresql/14/main/pg_wal
+        exclude_fs_types:
+          match_type: strict
+          fs_types:
+          - autofs
+          - cgroup
+          - cgroup2
+          - devtmpfs
+          - overlay
+          - proc
+          - squashfs
+          - sysfs
+          - tmpfs
+      network:
+        exclude:
+          match_type: regexp
+          interfaces:
+          - ^(lo|veth.*|cni.*|flannel.*|docker.*|br-.*)$
+      load: {}
+      processes: {}
+      process:
+        mute_process_all_errors: true
+        metrics:
+          process.cpu.time:
+            enabled: false
+          process.disk.io:
+            enabled: false
+          process.memory.virtual:
+            enabled: false
+  prometheus/node:
+    config:
+      scrape_configs:
+      - job_name: fleet-node
+        scrape_interval: 60s
+        scrape_timeout: 10s
+        follow_redirects: false
+        sample_limit: 5000
+        static_configs:
+        - targets:
+          - 127.0.0.1:19100
+        metric_relabel_configs:
+        - source_labels:
+          - __name__
+          regex: node_(time_seconds|timex_(offset_seconds|sync_status)|systemd_unit_state|scrape_collector_success|nf_conntrack_entries(_limit)?|filefd_(allocated|maximum))
+          action: keep
+        - source_labels:
+          - __name__
+          - state
+          regex: node_systemd_unit_state;(inactive|activating|deactivating)
+          action: drop
+  prometheus/cadvisor:
+    config:
+      scrape_configs:
+      - job_name: fleet-cadvisor
+        scrape_interval: 60s
+        scrape_timeout: 10s
+        sample_limit: 5000
+        follow_redirects: false
+        static_configs:
+        - targets:
+          - 127.0.0.1:19180
+        metric_relabel_configs:
+        - source_labels:
+          - __name__
+          action: keep
+          regex: container_(cpu_usage_seconds_total|memory_usage_bytes|memory_working_set_bytes|network_(receive|transmit)_bytes_total|last_seen)
+        - regex: container_label_.+|container_env_.+
+          action: labeldrop
+  otlp/apps:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+      grpc:
+        endpoint: 127.0.0.1:4317
+  receiver_creator:
+    watch_observers:
+    - docker_observer
+    - host_observer
+    receivers:
+      redis/container:
+        rule: type == "container" && port == 6379 && host != ""
+        config:
+          collection_interval: 60s
+      redis/host:
+        rule: type == "hostport" && process_name == "redis-server" && is_ipv6 != true
+        config:
+          collection_interval: 60s
+      postgresql/host:
+        rule: type == "hostport" && process_name == "postgres" && is_ipv6 != true
+        config:
+          collection_interval: 60s
+          username: act_monitor
+          password: ${env:ACT_PG_PASSWORD}
+          tls:
+            insecure: true
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 160
+    spike_limit_mib: 40
+  resource:
+    attributes:
+    - key: act.host_id
+      value: ${env:ACT_HOST_ID}
+      action: upsert
+  resourcedetection:
+    detectors:
+    - system
+    - ec2
+    - gcp
+    - azure
+    timeout: 2s
+    override: false
+  transform/inventory:
+    error_mode: ignore
+    metric_statements:
+    - context: datapoint
+      statements:
+      - set(attributes["process.executable.name"], resource.attributes["process.executable.name"])
+        where resource.attributes["process.pid"] != nil
+      - set(attributes["process.pid"], resource.attributes["process.pid"]) where resource.attributes["process.pid"]
+        != nil
+      - set(attributes["postgresql.database.name"], resource.attributes["postgresql.database.name"])
+        where resource.attributes["postgresql.database.name"] != nil
+      - set(attributes["postgresql.schema.name"], resource.attributes["postgresql.schema.name"])
+        where resource.attributes["postgresql.schema.name"] != nil
+      - set(attributes["postgresql.table.name"], resource.attributes["postgresql.table.name"])
+        where resource.attributes["postgresql.table.name"] != nil
+      - set(attributes["postgresql.index.name"], resource.attributes["postgresql.index.name"])
+        where resource.attributes["postgresql.index.name"] != nil
+exporters:
+  otlphttp/events:
+    logs_endpoint: ${env:ACT_ENDPOINT:-https://fleet.taikunai.com/v1/otel}/v1/logs
+    auth:
+      authenticator: basicauth/act
+    sending_queue:
+      storage: file_storage
+      block_on_overflow: true
+    retry_on_failure:
+      max_elapsed_time: 0s
+  otlphttp/prometheus:
+    auth:
+      authenticator: basicauth/act
+    sending_queue:
+      storage: file_storage
+      block_on_overflow: true
+    retry_on_failure:
+      max_elapsed_time: 0s
+    metrics_endpoint: ${env:ACT_ENDPOINT:-https://fleet.taikunai.com/v1/otel}/v1/metrics
+  otlphttp/spans:
+    auth:
+      authenticator: basicauth/act
+    sending_queue:
+      storage: file_storage
+      block_on_overflow: true
+    retry_on_failure:
+      max_elapsed_time: 0s
+    traces_endpoint: ${env:ACT_ENDPOINT:-https://fleet.taikunai.com/v1/otel}/v1/traces
+service:
+  extensions:
+  - basicauth/act
+  - file_storage
+  - docker_observer
+  - host_observer
+  pipelines:
+    logs:
+      receivers:
+      - journald
+      - filelog
+      - otlp/apps
+      processors:
+      - memory_limiter
+      - resource
+      - resourcedetection
+      exporters:
+      - otlphttp/events
+    metrics:
+      receivers:
+      - hostmetrics
+      - prometheus/node
+      - prometheus/cadvisor
+      - otlp/apps
+      - receiver_creator
+      processors:
+      - memory_limiter
+      - resource
+      - resourcedetection
+      - transform/inventory
+      exporters:
+      - otlphttp/prometheus
+    traces:
+      receivers:
+      - otlp/apps
+      processors:
+      - memory_limiter
+      - resource
+      - resourcedetection
+      exporters:
+      - otlphttp/spans
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+      - pull:
+          exporter:
+            prometheus:
+              host: 127.0.0.1
+              port: 8888
+      - periodic:
+          interval: 60000
+          exporter:
+            otlp:
+              protocol: http/protobuf
+              endpoint: http://127.0.0.1:4318
+    resource:
+      service.instance.id: ${env:ACT_HOST_ID}
