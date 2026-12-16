@@ -15,7 +15,7 @@ Linux servers with systemd, x86_64 or arm64, run as root.
 Your workspace ID and key come from the ACT portal.
 
 ```bash
-V=1.0.1
+V=1.0.2
 curl -fsSLO https://github.com/6th-Element-Labs/act-agent-public/releases/download/v$V/act-agent-$V.tar.gz
 curl -fsSLO https://github.com/6th-Element-Labs/act-agent-public/releases/download/v$V/act-agent-$V.tar.gz.sha256
 sha256sum -c act-agent-$V.tar.gz.sha256
