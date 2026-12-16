@@ -15,7 +15,7 @@ Linux servers with systemd, x86_64 or arm64, run as root.
 Your workspace ID and key come from the ACT portal.
 
 ```bash
-V=1.0.0
+V=1.0.1
 curl -fsSLO https://github.com/6th-Element-Labs/act-agent-public/releases/download/v$V/act-agent-$V.tar.gz
 curl -fsSLO https://github.com/6th-Element-Labs/act-agent-public/releases/download/v$V/act-agent-$V.tar.gz.sha256
 sha256sum -c act-agent-$V.tar.gz.sha256
@@ -36,6 +36,10 @@ Settings, all optional:
 ## Update
 
 Download the new version and run its `install.sh` again with no settings. Keys and settings already on the server are kept.
+
+## Remove
+
+Run `sudo bash act-agent-$V/install.sh remove`. It takes the agent off the server, and the Wazuh agent too if this installer added it.
 
 ## Roll it out to many servers
 

@@ -2,8 +2,18 @@
 # Installs the stock agent from this folder. First install: ACT_CUSTOMER=<id> ACT_KEY=<key> bash install.sh
 # ACT_WAZUH_KEY=<key line from the manager, base64> also installs the stock Wazuh agent.
 # ACT_ENDPOINT=<url> / ACT_WAZUH_MANAGER=<host> point at your own central server instead of ACT's.
+# bash install.sh remove takes it off again.
 # ACT_NO_AUTO=1 skips the automatic steps (Docker access, read-only Postgres login).
 set -eu
+if [ "${1:-}" = remove ]; then
+  # bash install.sh remove: takes the agent (and the Wazuh agent it installed) off this server.
+  systemctl disable --now act-otel act-node-exporter act-cadvisor 2>/dev/null || true
+  rm -rf /etc/systemd/system/act-otel.service /etc/systemd/system/act-node-exporter.service /etc/systemd/system/act-cadvisor.service /opt/act-otel /etc/act-otel /var/lib/act-otel
+  systemctl daemon-reload; systemctl reset-failed 2>/dev/null || true
+  userdel act-otel 2>/dev/null || true
+  [ ! -f /etc/apt/sources.list.d/wazuh.list ] || { DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq wazuh-agent; rm -rf /var/ossec /etc/apt/sources.list.d/wazuh.list /usr/share/keyrings/wazuh.gpg; }
+  exit 0
+fi
 HERE=$(cd "$(dirname "$0")" && pwd)
 case $(uname -m) in
   x86_64) A=amd64 C=d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8 N=5c00c5234f1ee45900b25539a5a0ab82146a098c15c16a4ec3bc855b597a6477 V=6d7cbf3324c48bc122cd246845cb0ae682fa32145e80c8bc37f3a6f6047e97a3 CB=febca994f386b476fc8548931f7b0fc1947a6b4f112496af029de0db37d37cc5 NB=5c7887543589ddea913d4fe0b29a2e32ca644646d9b0dcaf91e3d6cc767440e1 ;;
@@ -46,7 +56,7 @@ UNITS="act-node-exporter act-otel"
 if [ -z "${ACT_NO_AUTO:-}" ] && getent group docker >/dev/null && [ -f /opt/act-otel/cadvisor ]; then
   UNITS="act-cadvisor $UNITS"
 else
-  sed -i -e '/docker_observer/d' -e 's/ docker$//' /etc/act-otel/config.yaml /etc/systemd/system/act-otel.service
+  sed -i -e '/docker_observer/d' -e '/- prometheus\/cadvisor$/d' -e 's/ docker$//' /etc/act-otel/config.yaml /etc/systemd/system/act-otel.service
 fi
 if [ -z "${ACT_NO_AUTO:-}" ] && id postgres >/dev/null 2>&1; then
   # Read-only login on every local Postgres cluster, found by its socket (any port).
@@ -71,13 +81,15 @@ systemctl enable $UNITS
 systemctl restart $UNITS
 if [ -n "${ACT_WAZUH_KEY:-}" ] && [ ! -d /var/ossec ]; then
   # Stock Wazuh agent, keyed by the manager, connecting straight to it.
-  curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH -o /tmp/wazuh.asc
-  test "$(gpg --show-keys --with-colons /tmp/wazuh.asc | awk -F: '$1=="fpr"{print $10; exit}')" = 0DCFCA5547B19D2A6099506096B3EE5F29111145
-  gpg --dearmor < /tmp/wazuh.asc > /usr/share/keyrings/wazuh.gpg
+  signing_key=$(mktemp)
+  trap 'rm -f "$signing_key"' EXIT
+  curl -fsSL https://packages.wazuh.com/key/GPG-KEY-WAZUH -o "$signing_key"
+  test "$(gpg --show-keys --with-colons "$signing_key" | awk -F: '$1=="fpr"{print $10; exit}')" = 0DCFCA5547B19D2A6099506096B3EE5F29111145
+  gpg --dearmor < "$signing_key" > /usr/share/keyrings/wazuh.gpg
   echo "deb [signed-by=/usr/share/keyrings/wazuh.gpg] https://packages.wazuh.com/4.x/apt/ stable main" > /etc/apt/sources.list.d/wazuh.list
   apt-get update -qq
   WAZUH_MANAGER="${ACT_WAZUH_MANAGER:-fleet.taikunai.com}" DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wazuh-agent=4.14.11-1
-  echo "$ACT_WAZUH_KEY" | base64 -d > /var/ossec/etc/client.keys
+  (umask 077; echo "$ACT_WAZUH_KEY" | base64 -d > /var/ossec/etc/client.keys)
   sed -i '/<enrollment>/,/<\/enrollment>/s#<enabled>yes</enabled>#<enabled>no</enabled>#' /var/ossec/etc/ossec.conf
   systemctl enable wazuh-agent
   systemctl restart wazuh-agent
